@@ -28,7 +28,7 @@ let package = Package(
         .package(url: "https://github.com/skiptools/skip-foundation.git", from: "1.4.6"),
         .package(url: "https://github.com/skiptools/skip-model.git", from: "1.8.0"),
         .package(url: "https://github.com/skiptools/skip-ui.git", from: "1.61.0"),
-        .package(url: "https://github.com/firebase/firebase-ios-sdk.git", "12.19.2"..<"14.0.0")
+        .package(url: "https://github.com/firebase/firebase-ios-sdk.git", "13.3.0"..<"14.0.0")
     ],
     targets: [
         .target(name: "SkipFirebaseCore", dependencies: [
