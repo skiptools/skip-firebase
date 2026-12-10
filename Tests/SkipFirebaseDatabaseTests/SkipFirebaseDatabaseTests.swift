@@ -377,7 +377,7 @@ struct Player: Codable, Equatable {
         while !condition() && Date() < deadline {
             #if SKIP
             // the Realtime Database delivers callbacks on the (paused) Robolectric main looper
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            pumpRobolectricMainLooper()
             #endif
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
@@ -404,6 +404,20 @@ struct Player: Codable, Equatable {
     }
 }
 
+
+#if SKIP
+// These tests are compiled both as Robolectric unit tests and as instrumented (androidTest) tests,
+// and only the former has Robolectric on its classpath, so it is looked up by reflection.
+// On a device the main looper runs by itself and nothing needs to be pumped.
+/* SKIP INSERT:
+private fun pumpRobolectricMainLooper() {
+    try {
+        Class.forName("org.robolectric.shadows.ShadowLooper").getMethod("idleMainLooper").invoke(null)
+    } catch (e: Throwable) {
+    }
+}
+*/
+#endif
 
 private final class SnapshotBox: @unchecked Sendable {
     var snapshot: DataSnapshot? = nil
