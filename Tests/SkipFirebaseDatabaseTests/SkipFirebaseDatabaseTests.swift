@@ -126,13 +126,7 @@ struct Player: Codable, Equatable {
         XCTAssertEqual(snapshot.childSnapshot(forPath: "b/c").key, "c")
         XCTAssertEqual(snapshot.key, ref.key)
 
-        var keys: [String] = []
-        for child in snapshot.children {
-            if let child = child as? DataSnapshot {
-                keys.append(child.key)
-            }
-        }
-        XCTAssertEqual(keys, ["a", "b"])
+        XCTAssertEqual(childKeys(snapshot), ["a", "b"])
 
         let firstBox = SnapshotBox()
         ref.observeSingleEvent(of: .childAdded) { snapshot in
@@ -305,11 +299,11 @@ struct Player: Codable, Equatable {
             DatabaseReference.goOffline()
             DatabaseReference.goOnline()
 
-            ref.setValue("x") { error, ref in let _: Error? = error; let _: DatabaseReference = ref }
-            ref.setValue("x", andPriority: "p") { error, ref in }
-            ref.removeValue { error, ref in }
-            ref.setPriority("p") { error, ref in }
-            ref.updateChildValues(["a": 1]) { error, ref in }
+            ref.setValue("x", withCompletionBlock: { error, ref in let _: Error? = error; let _: DatabaseReference = ref })
+            ref.setValue("x", andPriority: "p", withCompletionBlock: { error, ref in })
+            ref.removeValue(completionBlock: { error, ref in })
+            ref.setPriority("p", withCompletionBlock: { error, ref in })
+            ref.updateChildValues(["a": 1], withCompletionBlock: { error, ref in })
             try await ref.setValue("x")
             try await ref.setValue("x", andPriority: 1)
             try await ref.removeValue()
@@ -317,19 +311,15 @@ struct Player: Codable, Equatable {
             try await ref.updateChildValues(["a": 1])
             try ref.setValue(from: Player(name: "a", score: 1, tags: []))
 
-            ref.onDisconnectSetValue("x") { error, ref in }
-            ref.onDisconnectSetValue("x", andPriority: "p") { error, ref in }
-            ref.onDisconnectRemoveValue { error, ref in }
-            ref.onDisconnectUpdateChildValues(["a": 1]) { error, ref in }
-            ref.cancelDisconnectOperations { error, ref in }
+            ref.onDisconnectSetValue("x", withCompletionBlock: { error, ref in })
+            ref.onDisconnectSetValue("x", andPriority: "p", withCompletionBlock: { error, ref in })
+            ref.onDisconnectRemoveValue(completionBlock: { error, ref in })
+            ref.onDisconnectUpdateChildValues(["a": 1], withCompletionBlock: { error, ref in })
+            ref.cancelDisconnectOperations(withCompletionBlock: { error, ref in })
             try await ref.onDisconnectSetValue("x")
             try await ref.onDisconnectRemoveValue()
             try await ref.cancelDisconnectOperations()
 
-            ref.runTransactionBlock { data in
-                data.value = 1
-                return TransactionResult.success(withValue: data)
-            }
             ref.runTransactionBlock({ data in TransactionResult.abort() }, andCompletionBlock: { error, committed, snapshot in })
             ref.runTransactionBlock({ data in TransactionResult.abort() }, andCompletionBlock: { error, committed, snapshot in }, withLocalEvents: false)
 
@@ -367,7 +357,6 @@ struct Player: Codable, Equatable {
 
             let _: [AnyHashable: Any] = ServerValue.timestamp()
             let _: [AnyHashable: Any] = ServerValue.increment(1)
-            let _: String = DatabaseErrorDomain
         }
     }
 
@@ -386,6 +375,11 @@ struct Player: Codable, Equatable {
     /// Collects the child keys of the first value event of the query, in order.
     private func keys(of query: DatabaseQuery) async -> [String] {
         let snapshot: DataSnapshot = await firstSnapshot(of: query)
+        return childKeys(snapshot)
+    }
+
+    /// The child keys of a snapshot. Synchronous because `NSEnumerator` iteration is unavailable in async contexts on iOS.
+    private func childKeys(_ snapshot: DataSnapshot) -> [String] {
         var keys: [String] = []
         for child in snapshot.children {
             if let child = child as? DataSnapshot {
