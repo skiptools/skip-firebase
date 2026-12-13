@@ -315,7 +315,7 @@ struct Player: Codable, Equatable {
             ref.onDisconnectSetValue("x", andPriority: "p", withCompletionBlock: { error, ref in })
             ref.onDisconnectRemoveValue(completionBlock: { error, ref in })
             ref.onDisconnectUpdateChildValues(["a": 1], withCompletionBlock: { error, ref in })
-            ref.cancelDisconnectOperations(withCompletionBlock: { error, ref in })
+            ref.cancelDisconnectOperations(completionBlock: { error, ref in })
             try await ref.onDisconnectSetValue("x")
             try await ref.onDisconnectRemoveValue()
             try await ref.cancelDisconnectOperations()

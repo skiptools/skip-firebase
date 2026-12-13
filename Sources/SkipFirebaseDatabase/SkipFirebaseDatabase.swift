@@ -596,7 +596,7 @@ public class DatabaseReference: DatabaseQuery {
         databaseReference.onDisconnect().updateChildren(databaseKotlinMap(values), databaseCompletionListener(block))
     }
 
-    public func cancelDisconnectOperations(withCompletionBlock block: ((Error?, DatabaseReference) -> Void)?) {
+    public func cancelDisconnectOperations(completionBlock block: ((Error?, DatabaseReference) -> Void)?) {
         if let block = block {
             databaseReference.onDisconnect().cancel(databaseCompletionListener(block))
         } else {
@@ -661,7 +661,7 @@ public class DatabaseReference: DatabaseQuery {
     @discardableResult
     public func cancelDisconnectOperations() async throws -> DatabaseReference {
         return try await withCheckedThrowingContinuation { continuation in
-            cancelDisconnectOperations(withCompletionBlock: { error, ref in
+            cancelDisconnectOperations(completionBlock: { error, ref in
                 if let error = error {
                     continuation.resume(throwing: error)
                 } else {
