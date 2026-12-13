@@ -29,7 +29,7 @@ struct Player: Codable, Equatable {
         }
         let options = FirebaseOptions(googleAppID: "1:599015466373:ios:918f07f9e07f56b03890ec", gcmSenderID: "599015466373")
         options.projectID = "skip-firebase-demo"
-        options.apiKey = "skip-firebase-database-tests"
+        options.apiKey = "AIzaSyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
         options.databaseURL = "https://skip-firebase-demo-default-rtdb.firebaseio.com"
         FirebaseApp.configure(name: "SkipFirebaseDatabaseTests", options: options)
         let app = FirebaseApp.app(name: "SkipFirebaseDatabaseTests")!
@@ -258,7 +258,8 @@ struct Player: Codable, Equatable {
     func testPersistenceSettings() throws {
         // these must be configured before first use of a database instance, so use a separate URL
         let options = FirebaseOptions(googleAppID: "1:599015466373:ios:918f07f9e07f56b03890ec", gcmSenderID: "599015466373")
-        options.apiKey = "skip-firebase-database-tests"
+        options.projectID = "skip-firebase-persistence"
+        options.apiKey = "AIzaSyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
         options.databaseURL = "https://skip-firebase-persistence-default-rtdb.firebaseio.com"
         FirebaseApp.configure(name: "SkipFirebaseDatabasePersistenceTests", options: options)
         let app = FirebaseApp.app(name: "SkipFirebaseDatabasePersistenceTests")!
@@ -397,7 +398,6 @@ struct Player: Codable, Equatable {
         return counter.count
     }
 }
-
 
 #if SKIP
 // These tests are compiled both as Robolectric unit tests and as instrumented (androidTest) tests,
