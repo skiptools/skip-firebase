@@ -32,7 +32,7 @@ See the `Package.swift` files in the
 | `SkipFirebaseRemoteConfig` | ~75% | `fetch`/`activate`/`fetchAndActivate`, `ensureInitialized`, real-time config updates (`addOnConfigUpdateListener`), value retrieval, keys-by-prefix, `RemoteConfigSettings` (intervals + timeout), defaults, `RemoteConfigValue` (string/bool/number/data/json/source) | `setCustomSignals` |
 | `SkipFirebaseAppCheck` | ~60% | Token retrieval (`token(forcingRefresh:)`, `limitedUseToken`), token-change listener bridged through `NotificationCenter`, debug provider factory, `AppCheckErrorCode` | iOS-only `DeviceCheckProviderFactory`/`AppAttestProviderFactory` (no Android equivalent), custom `AppCheckProvider` implementations |
 | `SkipFirebaseCrashlytics` | ~75% | `log`, `setCustomValue`/`setCustomKeysAndValues`, `setUserID`, `didCrashDuringPreviousExecution`, `checkForUnsentReports`/`sendUnsentReports`/`deleteUnsentReports`, `record(error:userInfo:)`, `recordExceptionModel`, `FIRExceptionModel`/`FIRStackFrame` | `logWithFormat` and `checkAndUpdateUnsentReports` are marked `@available(*, unavailable)`; no per-`FirebaseApp` instance accessor |
-| `SkipFirebaseFunctions` | ~75% | Default/regional/emulator instance, `httpsCallable(_:)` and `httpsCallable(_:options:)` (name and URL-based), `HTTPSCallableOptions` with `requireLimitedUseAppCheckTokens`, `async`/`await` `call`, completion-based `call`, `timeoutInterval`, automatic Kotlin→Swift result conversion via `deepSwift` | Streaming RPCs (`stream`), `Callable<Request, Response>` Codable wrapper, `customDomain`-based factory |
+| `SkipFirebaseFunctions` | ~75% | Default/regional/emulator instance, `httpsCallable(_:)` and `httpsCallable(_:options:)` (name and URL-based), `HTTPSCallableOptions` with `requireLimitedUseAppCheckTokens`, `async`/`await` `call`, completion-based `call`, `timeoutInterval`, automatic Kotlin→Swift result conversion via `deepSwift`, [streaming calls](#streaming-cloud-functions) (`stream`) | `Callable<Request, Response>` Codable wrapper, `customDomain`-based factory |
 | `SkipFirebaseDatabase` | ~90% | `Database.database()` (default/`app:`/`url:`/`app:url:`), `reference()`/`reference(withPath:)`/`reference(fromURL:)`, `goOnline`/`goOffline`, `purgeOutstandingWrites`, `isPersistenceEnabled`/`persistenceCacheSizeBytes`, `useEmulator`, `DatabaseReference` (`child`/`childByAutoId`/`parent`/`root`/`key`/`url`), `setValue` (with priority; completion-block and `async` forms), `updateChildValues`, `removeValue`, `setPriority`, `observe`/`observeSingleEvent` for all `DataEventType`s (with previous-sibling key and cancel blocks) and `removeObserver(withHandle:)`/`removeAllObservers`, `getData` (completion and `async`), `keepSynced`, queries (`queryOrdered*`, `queryLimited*`, `queryStarting`/`queryEnding`/`queryEqual` with optional `childKey`), `DataSnapshot`, `MutableData` and `runTransactionBlock`, `onDisconnect*`/`cancelDisconnectOperations`, `ServerValue.timestamp()`/`increment(_:)`, `Codable` via `setValue(from:)`/`snapshot.decoded()`, errors mapped to `NSError` with `DatabaseErrorDomain` | `Database.callbackQueue`, `Database.Encoder`/`Decoder` customization, `async` `observeSingleEvent`/`runTransactionBlock`, `snapshot.data(as:)` (use `decoded()` on Android), `NSEnumerator` for `DataSnapshot.children` (an array of `DataSnapshot` on Android) |
 | `SkipFirebaseInstallations` | ~75% | Singleton accessor (`installations()`/`installations(app:)`), `installationID()`, `authToken()`, `authTokenForcingRefresh(_:)`, `delete()`, `InstallationsAuthTokenResult` (`authToken`, `expirationDate`) | `installationIDDidChangeNotification`, per-`FirebaseApp` notification keys |
 | `SkipFirebasePerformance` | ~65% | `Performance.sharedInstance()`, `isDataCollectionEnabled`, `trace(name:)`, `HTTPMetric(url:httpMethod:)`, full `Trace` API (start/stop, `incrementMetric`, `valueForMetric`, attributes), full `HTTPMetric` API (start/stop, `responseCode`, payload sizes, content type, attributes), `HTTPMethod` enum | `isInstrumentationEnabled` (no Android equivalent, marked unavailable), `Performance.startTrace(name:)` static convenience, per-`FirebaseApp` instance accessor |
@@ -53,7 +53,7 @@ See the `Package.swift` files in the
 - **Phone-number authentication and multi-factor flows** in `SkipFirebaseAuth` are not bridged. Apps requiring SMS verification or MFA need to drop into `#if SKIP` blocks and call the Android Firebase SDK directly.
 - **`runTransaction`** in Firestore is not implemented — the `Transaction` class is currently a passthrough wrapper with no operations. Multi-document atomic reads-then-writes need to be expressed as `WriteBatch` commits or as Kotlin-side code today.
 - **`Codable` decoding API differs by platform** — on Android use `snapshot.decoded()` with explicit type annotation (`let m: MyModel = try snapshot.decoded()`); on iOS use `FirebaseFirestoreSwift`'s `snapshot.data(as: MyModel.self)`. The `setData(from:)` encoding API works identically on both platforms.
-- **`SkipFirebaseFunctions`** does not support streaming RPCs (`stream`). The Firebase Android SDK has no SSE/streaming equivalent to the iOS `AsyncThrowingStream`-based `stream` API — Android Functions calls are always one-shot request/response. Any code that iterates over `.stream(...)` on iOS will not compile on Android. The `Callable<Request, Response>` Codable convenience wrapper is also not bridged; use `call(_ data: Any?)` directly and decode the result manually on Android.
+- **`SkipFirebaseFunctions`** does not bridge the `Callable<Request, Response>` Codable convenience wrapper: pass `Any?` data and decode the result manually on Android. This also applies to [streaming calls](#streaming-cloud-functions), which have a different signature on Android than on iOS.
 - **`SkipFirebaseRemoteConfig`** does not yet expose custom signals.
 - **`SkipFirebaseAppCheck`** ships only the `Debug` provider factory; custom provider implementations are not yet bridgeable.
 - **`SkipFirebaseInstallations`** cannot bridge the `InstallationIDDidChange` notification or the `InstallationIDDidChangeAppNameKey` userInfo key. The Firebase Android SDK has no equivalent push-notification mechanism for installation ID changes — it exposes no broadcast, callback, or listener that fires when the ID rotates. As a result, any code that observes `NotificationCenter.default.publisher(for: .InstallationIDDidChange)` on iOS will compile on Android but never receive an event. If your app relies on this to, for example, re-upload the installation ID to your backend after it changes, you will need an alternative strategy on Android (such as fetching the ID on every app foreground, or polling after Firebase SDK upgrades).
@@ -213,6 +213,41 @@ let registration = remoteConfig.addOnConfigUpdateListener { update, error in
 // Later, when the listener is no longer needed:
 registration.remove()
 ```
+
+## Streaming Cloud Functions
+
+A [streaming callable function](https://firebase.google.com/docs/functions/callable) sends chunks while it runs and then returns its result. The iOS SDK streams through its Codable `Callable` type, which is not bridged, so on Android `HTTPSCallable` has a `stream` method of its own that works with the same untyped values as `call`:
+
+```swift
+struct Request: Encodable { let count: Int }
+struct Progress: Decodable { let done: Int }
+struct Summary: Decodable { let total: Int }
+
+#if !os(Android)
+let callable: Callable<Request, StreamResponse<Progress, Summary>> = Functions.functions().httpsCallable("importItems")
+for try await response in try callable.stream(Request(count: 10)) {
+    switch response {
+    case .message(let progress): print(progress.done)
+    case .result(let summary): print(summary.total)
+    }
+}
+#else
+let callable = Functions.functions().httpsCallable("importItems")
+for try await response in callable.stream(["count": 10]) {
+    switch response {
+    case .message(let message): print(message.data) // Any, as returned by `call`
+    case .result(let result): print(result.data)
+    }
+}
+#endif
+```
+
+Errors are `NSError`s in `FunctionsErrorDomain`, as for `call`, and `timeoutInterval` applies to the whole stream. Cancel the task that consumes the stream to end the call; merely leaving the loop does not. There is also a callback form, `stream(_:onMessage:completion:)`, which returns an `HTTPSCallableStreamTask` with a `cancel()` method.
+
+Two limitations of the Firebase Android SDK affect the function you deploy:
+
+- It fails a stream on the server's keep-alive ping, which is sent after 30 seconds without a chunk. Disable the pings with the `heartbeatSeconds: null` option of `onCall`, or send chunks more often than that.
+- It does not deliver a `null` result, so the stream of a function that returns `null` or nothing fails with `deadlineExceeded` once `timeoutInterval` has passed. Always return a value.
 
 ## Messaging
 

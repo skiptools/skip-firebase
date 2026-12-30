@@ -10,3 +10,4 @@ build:
     - block: 'dependencies'
       contents:
         - 'implementation("com.google.firebase:firebase-functions")'
+        - 'implementation("org.jetbrains.kotlinx:kotlinx-coroutines-reactive")'
