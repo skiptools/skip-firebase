@@ -5,6 +5,9 @@
 #elseif SKIP
 import Foundation
 import SkipFirebaseCore
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.reactive.asFlow
 import kotlinx.coroutines.tasks.await
 
 public typealias Timestamp = SkipFirebaseCore.Timestamp
@@ -119,6 +122,73 @@ public class HTTPSCallable: KotlinConverting<com.google.firebase.functions.Https
             }
         }
     }
+
+    /// Calls a streaming function, passing each chunk to `onMessage` and then the final result (or the
+    /// error) to `completion`. Neither is called once the returned task has been cancelled.
+    ///
+    /// `stream(_:)` offers the same as an `AsyncThrowingStream`.
+    public func stream(_ data: Any? = nil,
+                       onMessage: @escaping (HTTPSCallableResult) -> Void,
+                       completion: @escaping (HTTPSCallableResult?,
+                                              Error?) -> Void) -> HTTPSCallableStreamTask {
+        let publisher = data == nil ? platformValue.stream() : platformValue.stream(data!.kotlin())
+        let timeout = platformValue.timeout
+        // A coroutine rather than a `Task`: cancelling a Skip `Task` does not stop a suspended
+        // Flow collection, which is what ends the Android subscription.
+        let scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main)
+        return HTTPSCallableStreamTask(scope.launch {
+            var isComplete = false
+            do {
+                // The Android SDK never completes a stream that closes without a result, so
+                // `timeoutInterval` is enforced here too.
+                kotlinx.coroutines.withTimeoutOrNull(timeout) {
+                    // The unlimited buffer requests all chunks up front: the Android SDK drops any
+                    // that have not been requested yet when the final result arrives.
+                    publisher.asFlow()
+                        .buffer(kotlinx.coroutines.channels.Channel.UNLIMITED)
+                        .collect { response in
+                            if let message = response as? com.google.firebase.functions.StreamResponse.Message {
+                                onMessage(HTTPSCallableResult(message.message))
+                            } else if let final = response as? com.google.firebase.functions.StreamResponse.Result {
+                                isComplete = true
+                                completion(HTTPSCallableResult(final.result), nil)
+                            }
+                        }
+                }
+                if !isComplete {
+                    completion(nil, functionsError(code: com.google.firebase.functions.FirebaseFunctionsException.Code.DEADLINE_EXCEEDED, message: "The stream timed out or ended without a result"))
+                }
+            } catch is kotlin.coroutines.cancellation.CancellationException {
+                // Cancelled by the caller, who is not called back.
+            } catch is com.google.firebase.functions.FirebaseFunctionsException {
+                completion(nil, asNSError(streamException: error))
+            } catch {
+                completion(nil, error)
+            }
+        })
+    }
+}
+
+/// A running `HTTPSCallable.stream(_:onMessage:completion:)` call.
+public final class HTTPSCallableStreamTask: @unchecked Sendable {
+    private let job: kotlinx.coroutines.Job
+
+    init(_ job: kotlinx.coroutines.Job) {
+        self.job = job
+    }
+
+    /// Ends the subscription, which closes the connection to the function.
+    public func cancel() {
+        job.cancel()
+    }
+}
+
+/// The elements of `HTTPSCallable.stream(_:)`, the counterpart of the iOS `StreamResponse`.
+public enum HTTPSCallableStreamResponse {
+    /// A chunk sent by the function while it is running.
+    case message(HTTPSCallableResult)
+    /// The return value of the function, which ends the stream.
+    case result(HTTPSCallableResult)
 }
 
 public class HTTPSCallableResult: KotlinConverting<com.google.firebase.functions.HttpsCallableResult> {
@@ -185,12 +255,82 @@ public let FunctionsErrorDomain = "com.firebase.functions"
 // public `value()`; the Functions `Code` does not, but the enum's declaration
 // order is the canonical gRPC order, so `ordinal` is the code value.
 fileprivate func asNSError(functionsException: com.google.firebase.functions.FirebaseFunctionsException) -> Error {
-    let userInfo: [String: Any] = [:]
-    if let detailMessage = functionsException.message {
-        userInfo[NSLocalizedFailureReasonErrorKey] = detailMessage
+    functionsError(code: functionsException.code, message: functionsException.message)
+}
+
+// Unlike `call`, the Android SDK reports the errors of a stream as INTERNAL, leaving the
+// server's error object or the exception that broke the connection in `details`.
+fileprivate func asNSError(streamException: com.google.firebase.functions.FirebaseFunctionsException) -> Error {
+    let details = streamException.details
+    if details is java.io.InterruptedIOException {
+        return functionsError(code: com.google.firebase.functions.FirebaseFunctionsException.Code.DEADLINE_EXCEEDED, message: streamException.message)
     }
-    return NSError(domain: FunctionsErrorDomain, code: functionsException.code.ordinal, userInfo: userInfo)
+    if let serverError = details as? kotlin.collections.Map<Any?, Any?>,
+       let status = serverError["status"] as? String,
+       let code = try? com.google.firebase.functions.FirebaseFunctionsException.Code.valueOf(status) {
+        return functionsError(code: code, message: serverError["message"] as? String)
+    }
+    return asNSError(functionsException: streamException)
+}
+
+fileprivate func functionsError(code: com.google.firebase.functions.FirebaseFunctionsException.Code, message: String?) -> Error {
+    let userInfo: [String: Any] = [:]
+    if let message {
+        userInfo[NSLocalizedFailureReasonErrorKey] = message
+    }
+    return NSError(domain: FunctionsErrorDomain, code: code.ordinal, userInfo: userInfo)
 }
 
 #endif
+#endif
+
+// Compiled into Kotlin for Skip Lite, and natively over the bridge for Skip Fuse: a bridged
+// `AsyncThrowingStream` would not pass cancellation on to Android.
+#if os(Android)
+extension HTTPSCallable {
+    /// Calls a streaming function. Cancel the consuming task to end the subscription.
+    // SKIP @nobridge
+    public func stream(_ data: Any? = nil) -> AsyncThrowingStream<HTTPSCallableStreamResponse, Error> {
+        #if SKIP
+        // Not a continuation: Skip's `finish(throwing:)` closes the stream before it records the
+        // error, so a consumer that is already waiting can miss it.
+        let channel = kotlinx.coroutines.channels.Channel<HTTPSCallableStreamResponse>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        let streamTask = stream(data, onMessage: { message in
+            channel.trySend(HTTPSCallableStreamResponse.message(message))
+        }, completion: { result, error in
+            if let result {
+                channel.trySend(HTTPSCallableStreamResponse.result(result))
+            }
+            channel.close(error as? Throwable)
+        })
+        return AsyncThrowingStream<HTTPSCallableStreamResponse, Error>(unfolding: {
+            let next = channel.receiveCatching()
+            if let failure = next.exceptionOrNull() {
+                throw failure as! Error
+            }
+            return next.getOrNull()
+        }, onCancel: {
+            streamTask.cancel()
+            channel.close()
+        })
+        #else
+        AsyncThrowingStream<HTTPSCallableStreamResponse, Error> { continuation in
+            // The bridged results are handed to the consumer and not touched here again.
+            let streamTask = stream(data, onMessage: { message in
+                nonisolated(unsafe) let element = HTTPSCallableStreamResponse.message(message)
+                continuation.yield(element)
+            }, completion: { result, error in
+                if let result {
+                    nonisolated(unsafe) let element = HTTPSCallableStreamResponse.result(result)
+                    continuation.yield(element)
+                }
+                continuation.finish(throwing: error)
+            })
+            continuation.onTermination = { _ in
+                streamTask.cancel()
+            }
+        }
+        #endif
+    }
+}
 #endif

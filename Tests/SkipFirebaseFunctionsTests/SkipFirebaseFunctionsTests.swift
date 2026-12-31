@@ -37,6 +37,24 @@ let logger: Logger = Logger(subsystem: "SkipFirebaseFunctionsTests", category: "
             let _: HTTPSCallable = urlCallable
             let _: HTTPSCallable = urlCallableWithOptions
             let _: HTTPSCallableResult = resultWithData
+
+            // Streaming: iOS has `Callable<Request, Response>.stream(_:)`
+            #if SKIP
+            for try await response in callable.stream(["key": "value"]) {
+                switch response {
+                case .message(let message):
+                    let _: Any = message.data
+                case .result(let result):
+                    let _: Any = result.data
+                }
+            }
+            let streamTask: HTTPSCallableStreamTask = callable.stream(nil, onMessage: { message in
+                let _: Any = message.data
+            }, completion: { result, error in
+                let _: Any? = result?.data
+            })
+            streamTask.cancel()
+            #endif
         }
     }
 }
